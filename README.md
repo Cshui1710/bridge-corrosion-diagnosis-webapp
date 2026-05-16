@@ -1,8 +1,8 @@
 # 橋梁構造物の錆損傷度検出モデルとWeb診断ツールの開発
 
-## 初期画面
+## ホーム画面
 
-![Home Screen](images/home.png)
+![Home Screen](images/home2.png)
 
 ---
 
@@ -79,7 +79,7 @@ WDSは各損傷レベルの割合に重みを掛け合わせることで算出�
 
 推定結果から算出したWDSスコアをもとに、橋梁の損傷レベルを分類しています。
 
-![Damage Level](images/damage_level.png)
+![Damage Level](images/damage_level2.png)
 
 ---
 
