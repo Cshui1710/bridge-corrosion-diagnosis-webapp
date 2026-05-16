@@ -1,0 +1,709 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <title>WDSセグメンテーション診断</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <style>
+    #preview, #shotPreview {
+      margin-top: 12px;
+      max-width: 100%;
+      border-radius: 8px;
+      box-shadow: 0 0 8px rgba(0,0,0,0.1);
+    }
+    video {
+      width: 100%;
+      border-radius: 8px;
+      background: #000;
+    }
+    .hide { display: none !important; }
+  </style>
+</head>
+<body class="bg-light">
+  <div class="container py-4">
+    <h2 class="text-center mb-4">WDSセグメンテーション診断</h2>
+
+    <!-- オプション（共通） -->
+    <div class="card p-3 mb-3 shadow-sm">
+      <div class="row g-3 align-items-center">
+        <div class="col-12 col-md-6">
+          <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" id="bg_correction" checked />
+            <label class="form-check-label" for="bg_correction">
+              背景補正（WDSの背景比率補正）を有効にする
+            </label>
+          </div>
+        </div>
+        <div class="col-12 col-md-6">
+          <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" id="draw_outline" checked />
+            <label class="form-check-label" for="draw_outline">
+              マスク輪郭を表示（白）
+            </label>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- タブ切替：ファイル / カメラ -->
+    <ul class="nav nav-tabs" id="inputTab" role="tablist">
+      <li class="nav-item" role="presentation">
+        <button class="nav-link active" id="file-tab" data-bs-toggle="tab" data-bs-target="#filePane" type="button" role="tab" aria-controls="filePane" aria-selected="true">ファイルから</button>
+      </li>
+      <li class="nav-item" role="presentation">
+        <button class="nav-link" id="cam-tab" data-bs-toggle="tab" data-bs-target="#camPane" type="button" role="tab" aria-controls="camPane" aria-selected="false">カメラで撮影</button>
+      </li>
+      <li class="nav-item" role="presentation">
+        <button class="nav-link" id="video-tab" data-bs-toggle="tab" data-bs-target="#videoPane" type="button" role="tab" aria-controls="videoPane" aria-selected="false">動画から</button>
+      </li>
+      <li class="nav-item" role="presentation">
+        <button class="nav-link" id="live-tab" data-bs-toggle="tab" data-bs-target="#livePane" type="button" role="tab" aria-controls="livePane" aria-selected="false">ライブ表示</button>
+      </li>
+    </ul>
+
+    <div class="tab-content">
+      <!-- ===== ファイルから ===== -->
+      <div class="tab-pane fade show active" id="filePane" role="tabpanel" aria-labelledby="file-tab" tabindex="0">
+        <form id="fileForm" action="/predict" method="post" enctype="multipart/form-data" class="card p-4 shadow-sm mt-3">
+          <div class="mb-3">
+            <label for="file" class="form-label">診断したい画像を選択してください</label>
+            <input type="file" name="file" id="file" class="form-control" accept="image/*" required />
+          </div>
+          <div class="text-center">
+            <img id="preview" src="#" alt="プレビュー" class="d-none" />
+          </div>
+          <!-- 既存の FastAPI が受け取れるよう hidden input で送る -->
+          <input type="hidden" name="bg_correction" id="file_bg_correction" />
+          <input type="hidden" name="draw_outline" id="file_draw_outline" />
+          <div class="d-grid mt-3">
+            <button type="submit" class="btn btn-primary">診断を実行する</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- ===== カメラで撮影 ===== -->
+      <div class="tab-pane fade" id="camPane" role="tabpanel" aria-labelledby="cam-tab" tabindex="0">
+        <div class="card p-4 shadow-sm mt-3">
+          <div id="cameraStatus" class="small text-muted mb-2">
+            ※スマホではHTTPS接続が必要です（localhostは可）。「環境（背面）カメラ」を優先して起動します。
+          </div>
+          <div id="liveArea">
+            <video id="video" autoplay playsinline muted></video>
+            <div class="d-flex gap-2 mt-2">
+              <button id="startCam" class="btn btn-outline-secondary">カメラ起動</button>
+              <button id="shotBtn" class="btn btn-primary" disabled>撮影</button>
+              <button id="switchCam" class="btn btn-outline-secondary" disabled>内/外 切替</button>
+              <button id="stopCam" class="btn btn-outline-danger" disabled>停止</button>
+            </div>
+          </div>
+
+          <div id="shotArea" class="hide">
+            <img id="shotPreview" alt="撮影プレビュー" />
+            <div class="d-flex gap-2 mt-2">
+              <button id="retakeBtn" class="btn btn-outline-secondary">撮り直し</button>
+              <button id="sendBtn" class="btn btn-success">診断を実行する</button>
+            </div>
+          </div>
+
+          <!-- Canvasは送信用の画像化に使う（非表示） -->
+          <canvas id="canvas" class="hide"></canvas>
+        </div>
+      </div>
+      <div class="tab-pane fade" id="videoPane" role="tabpanel" aria-labelledby="video-tab" tabindex="0">
+        <div class="card p-4 shadow-sm mt-3">
+          <h5 class="mb-3">動画アップロード</h5>
+          <form id="videoForm" action="/predict_video" method="post" enctype="multipart/form-data">
+            <div class="mb-3">
+              <input type="file" name="file" id="videoFile" class="form-control" accept="video/*" required />
+            </div>
+            <!-- オプションを hidden で送る（共通スイッチと同期） -->
+            <input type="hidden" name="bg_correction" id="video_bg_correction" />
+            <input type="hidden" name="draw_outline" id="video_draw_outline" />
+            <div class="row g-2">
+              <div class="col-6">
+                <label class="form-label">フレーム間引き（1=全フレーム）</label>
+                <input type="number" name="frame_stride" class="form-control" value="1" min="1" max="5" />
+              </div>
+              <div class="col-6">
+                <label class="form-label">最大幅縮小</label>
+                <input type="number" name="max_width" class="form-control" value="960" min="320" max="1920" />
+              </div>
+            </div>
+            <div class="d-grid mt-3">
+              <button type="submit" class="btn btn-primary">動画を診断する</button>
+            </div>
+          </form>
+
+          <hr class="my-4"/>
+
+          <h5 class="mb-3">カメラで録画して診断</h5>
+          <p class="small text-muted">※ブラウザが MediaRecorder をサポートしている必要があります（Chrome/Edge/Android 推奨）。</p>
+          <video id="recPreview" autoplay playsinline muted style="width:100%; border-radius:8px; background:#000;"></video>
+          <div class="d-flex gap-2 mt-2">
+            <button id="recStart" class="btn btn-outline-secondary">録画開始</button>
+            <button id="recStop" class="btn btn-primary" disabled>録画停止 & 送信</button>
+          </div>
+          <div id="recStatus" class="small text-muted mt-2">待機中</div>
+        </div>
+      </div>
+
+      <div class="tab-pane fade" id="livePane" role="tabpanel" aria-labelledby="live-tab" tabindex="0">
+        <div class="card p-4 shadow-sm mt-3">
+          <div class="row g-3">
+            <div class="col-12 col-lg-6">
+              <h6 class="mb-2">カメラ入力</h6>
+              <video id="liveCam" autoplay playsinline muted style="width:100%; border-radius:8px; background:#000;"></video>
+              <div class="d-flex gap-2 mt-2">
+                <button id="liveStart" class="btn btn-outline-secondary">ライブ開始</button>
+                <button id="liveStop" class="btn btn-outline-danger" disabled>停止</button>
+              </div>
+              <div class="row g-2 mt-2">
+                <div class="col-6">
+                  <label class="form-label">送信FPS</label>
+                  <select id="liveFps" class="form-select">
+                    <option>8</option><option selected>10</option><option>12</option><option>15</option>
+                  </select>
+                </div>
+                <div class="col-6">
+                  <label class="form-label">最大幅（送信）</label>
+                  <select id="liveMaxW" class="form-select">
+                    <option>384</option><option selected>512</option><option>640</option><option>720</option>
+                  </select>
+                </div>
+              </div>
+              <div id="liveInfo" class="small text-muted mt-2">待機中</div>
+            </div>
+
+            <div class="col-12 col-lg-6">
+              <h6 class="mb-2">重畳結果</h6>
+              <img id="liveMask" alt="Live Mask" style="width:100%; border-radius:8px; background:#111;">
+            </div>
+          </div>
+          <!-- オフスクリーン描画用 -->
+          <canvas id="liveCanvas" class="hide"></canvas>
+        </div>
+      </div>
+
+    </div>
+
+    <div class="text-center mt-4">
+      <a href="/history" class="btn btn-outline-secondary">過去の診断履歴を見る</a>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+  <script>
+    // ------- 共有（オプション同期） -------
+    const bgSwitch = document.getElementById("bg_correction");
+    const outlineSwitch = document.getElementById("draw_outline");
+    const fileBg = document.getElementById("file_bg_correction");
+    const fileOutline = document.getElementById("file_draw_outline");
+    const videoBg = document.getElementById("video_bg_correction");
+    const videoOutline = document.getElementById("video_draw_outline");
+
+    function syncFileHidden() {
+      // FastAPI側はチェックが入っていれば "on" が届けば True 扱いになるため、
+      // HTMLフォームとしては値を "on" にする（未チェック時は hidden 自体を送らない設計でもOK）
+      fileBg.value = bgSwitch.checked ? "on" : "";
+      fileOutline.value = outlineSwitch.checked ? "on" : "";
+    }
+    function syncVideoHidden() {
+      videoBg.value = bgSwitch.checked ? "on" : "";
+      videoOutline.value = outlineSwitch.checked ? "on" : "";
+    }
+    bgSwitch.addEventListener("change", () => { syncFileHidden(); syncVideoHidden(); });
+    outlineSwitch.addEventListener("change", () => { syncFileHidden(); syncVideoHidden(); });
+    syncFileHidden();  
+    syncVideoHidden();    
+
+    // ------- ファイルプレビュー -------
+    const fileInput = document.getElementById("file");
+    const previewImg = document.getElementById("preview");
+    fileInput.addEventListener("change", function () {
+      const file = this.files[0];
+      if (file && file.type.startsWith("image/")) {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          previewImg.src = e.target.result;
+          previewImg.classList.remove("d-none");
+        };
+        reader.readAsDataURL(file);
+      } else {
+        previewImg.src = "#";
+        previewImg.classList.add("d-none");
+      }
+    });
+
+    // ------- カメラ処理 -------
+    const video = document.getElementById("video");
+    const canvas = document.getElementById("canvas");
+    const shotPreview = document.getElementById("shotPreview");
+    const liveArea = document.getElementById("liveArea");
+    const shotArea = document.getElementById("shotArea");
+    const statusEl = document.getElementById("cameraStatus");
+
+    const startBtn = document.getElementById("startCam");
+    const shotBtn = document.getElementById("shotBtn");
+    const stopBtn = document.getElementById("stopCam");
+    const switchBtn = document.getElementById("switchCam");
+    const retakeBtn = document.getElementById("retakeBtn");
+    const sendBtn = document.getElementById("sendBtn");
+
+    let currentStream = null;
+    let useEnvironment = true; // true: 背面優先
+
+    const liveCam = document.getElementById("liveCam");
+    const liveMask = document.getElementById("liveMask");
+    const liveStart = document.getElementById("liveStart");
+    const liveStop = document.getElementById("liveStop");
+    const liveFpsSel = document.getElementById("liveFps");
+    const liveMaxWSel = document.getElementById("liveMaxW");
+    const liveInfo = document.getElementById("liveInfo");
+    const liveCanvas = document.getElementById("liveCanvas");
+
+    let liveStream = null;
+    let ws = null;
+    let running = false;
+    let sending = false;  // バックプレッシャ：送信中は次を送らない
+    let sendTimer = null;  
+    let frameGen = 0; 
+    async function startCamera() {
+      try {
+        // 画質は必要に応じて調整（高すぎると送信サイズが大きくなる）
+        const constraintsBase = {
+          audio: false,
+          video: {
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            facingMode: useEnvironment ? { exact: "environment" } : { exact: "user" }
+          }
+        };
+        // exact 指定が失敗したら environment / user（推奨）指定で再トライ
+        try {
+          currentStream = await navigator.mediaDevices.getUserMedia(constraintsBase);
+        } catch (e) {
+          const fallback = {
+            audio: false,
+            video: {
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+              facingMode: useEnvironment ? "environment" : "user"
+            }
+          };
+          currentStream = await navigator.mediaDevices.getUserMedia(fallback);
+        }
+
+        video.srcObject = currentStream;
+        await video.play();
+
+        startBtn.disabled = true;
+        shotBtn.disabled = false;
+        stopBtn.disabled = false;
+        switchBtn.disabled = false;
+        statusEl.textContent = useEnvironment ? "背面カメラを使用中" : "前面カメラを使用中";
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = "カメラを起動できませんでした。HTTPSでアクセスしているか、権限を確認してください。";
+      }
+    }
+
+    function stopCamera() {
+      if (currentStream) {
+        currentStream.getTracks().forEach(t => t.stop());
+        currentStream = null;
+      }
+      startBtn.disabled = false;
+      shotBtn.disabled = true;
+      stopBtn.disabled = true;
+      switchBtn.disabled = true;
+      statusEl.textContent = "カメラは停止中";
+    }
+
+    function takeShot() {
+      if (!video.videoWidth || !video.videoHeight) return;
+      // キャンバスへ描画して画像化（JPEGにすると送信サイズが軽い）
+      const maxW = 1600; // サーバ負荷と精度のバランスで上限リサイズ
+      const scale = Math.min(1, maxW / video.videoWidth);
+      const w = Math.round(video.videoWidth * scale);
+      const h = Math.round(video.videoHeight * scale);
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(video, 0, 0, w, h);
+
+      shotPreview.src = canvas.toDataURL("image/jpeg", 0.92);
+      liveArea.classList.add("hide");
+      shotArea.classList.remove("hide");
+    }
+
+    function retake() {
+      shotPreview.src = "";
+      shotArea.classList.add("hide");
+      liveArea.classList.remove("hide");
+    }
+
+    async function switchCamera() {
+      useEnvironment = !useEnvironment;
+      stopCamera();
+      await startCamera();
+    }
+
+    async function sendShot() {
+      // dataURL → Blob
+      const dataURL = shotPreview.src;
+      const blob = await (await fetch(dataURL)).blob();
+
+      const form = new FormData();
+      // FastAPI側の引数名に合わせる
+      form.append("file", new File([blob], `camera_${Date.now()}.jpg`, { type: "image/jpeg" }));
+      if (bgSwitch.checked) form.append("bg_correction", "on");
+      if (outlineSwitch.checked) form.append("draw_outline", "on");
+
+      // リダイレクト（303 -> /result/xxx）を画面遷移させたいので fetch の結果を見て手動遷移
+      const resp = await fetch("/predict", {
+        method: "POST",
+        body: form,
+        redirect: "follow" // same-origin なので最終URLが取得できる
+      });
+      // 最終URLへ遷移（FastAPIが返すHTMLをそのまま描画してもよいが、URL反映のため遷移）
+      if (resp.redirected) {
+        window.location.href = resp.url;
+      } else {
+        // 追従した場合はHTMLが返るので、URLを明示遷移できないことがある
+        // サーバが返した最終HTMLをそのまま表示させたい場合は text() を使うが、
+        // ここでは単純に履歴ページへ誘導しておく
+        window.location.href = "/history";
+      }
+    }
+
+    // Event bindings
+    startBtn.addEventListener("click", startCamera);
+    stopBtn.addEventListener("click", stopCamera);
+    shotBtn.addEventListener("click", takeShot);
+    retakeBtn.addEventListener("click", retake);
+    switchBtn.addEventListener("click", switchCamera);
+    sendBtn.addEventListener("click", sendShot);
+
+    // iOS Safari 対策：タブ切替時に video の再生をユーザ操作に紐付け
+    document.getElementById("cam-tab").addEventListener("shown.bs.tab", () => {
+      statusEl.textContent = "「カメラ起動」を押して開始します。";
+    });
+
+    // ====== カメラ録画（MediaRecorder） ======
+    const recPreview = document.getElementById("recPreview");
+    const recStart = document.getElementById("recStart");
+    const recStop = document.getElementById("recStop");
+    const recStatus = document.getElementById("recStatus");
+
+    let recStream = null;
+    let mediaRecorder = null;
+    let chunks = [];
+
+    recStart.addEventListener("click", async () => {
+      try {
+        recStream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: "environment",
+            width: { ideal: 1280 }, height: { ideal: 720 },
+            frameRate: { ideal: 30, max: 30 } // ★ 目安指定（守られない場合もある）
+          }
+        });
+        
+        recPreview.srcObject = recStream;
+        await recPreview.play();
+        const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+          ? 'video/webm;codecs=vp9'
+          : (MediaRecorder.isTypeSupported('video/webm;codecs=vp8') ? 'video/webm;codecs=vp8' : 'video/webm');
+
+        mediaRecorder = new MediaRecorder(recStream, { mimeType: mime, videoBitsPerSecond: 3_000_000 });
+        chunks = [];
+        mediaRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+        mediaRecorder.onstop = async () => {
+          // Blob → FormData → /predict_video
+          const blob = new Blob(chunks, { type: mediaRecorder.mimeType });
+          const file = new File([blob], `record_${Date.now()}.webm`, { type: mediaRecorder.mimeType });
+          const form = new FormData();
+
+          const track = recStream.getVideoTracks()[0];
+          const frSetting = track?.getSettings?.().frameRate;           // 実測に近い
+          const fpsHint = Math.round(frSetting || 30);
+
+          form.append("file", file);
+          if (bgSwitch.checked) form.append("bg_correction", "on");
+          if (outlineSwitch.checked) form.append("draw_outline", "on");
+          form.append("fps_hint", String(fpsHint)); 
+          form.append("frame_stride", "1");
+          form.append("max_width", "960");
+
+          recStatus.textContent = "アップロード中...";
+          const resp = await fetch("/predict_video", { method: "POST", body: form, redirect: "follow" });
+          if (resp.redirected) {
+            window.location.href = resp.url;
+          } else if (!resp.ok) {
+            const txt = await resp.text();
+            alert("動画処理に失敗しました。\n" + txt);
+          } else {
+            window.location.href = "/history";
+          }
+        };
+
+        mediaRecorder.start();
+        recStatus.textContent = "録画中...";
+        recStart.disabled = true;
+        recStop.disabled = false;
+      } catch (e) {
+        console.error(e);
+        recStatus.textContent = "録画を開始できません。権限・HTTPS・ブラウザ対応を確認してください。";
+      }
+    });
+
+    recStop.addEventListener("click", async () => {
+      try {
+        if (mediaRecorder && mediaRecorder.state !== "inactive") {
+          mediaRecorder.stop();
+        }
+        if (recStream) {
+          recStream.getTracks().forEach(t => t.stop());
+        }
+        recPreview.pause();
+        recPreview.srcObject = null;
+        recStatus.textContent = "録画停止。処理へ移行します。";
+        recStop.disabled = true;
+      } catch (e) {
+        console.error(e);
+        recStatus.textContent = "録画停止でエラー。";
+      } finally {
+        recStart.disabled = false;
+      }
+    });  
+    // ====== ライブ：WebSocket でリアルタイム重畳 ======
+
+    const encWorker = new Worker("/static/ws-encoder.worker.js", { type: "module" });
+    const webpOK = ("ImageEncoder" in window);
+    encWorker.postMessage({ type: "init", useWebP: webpOK });
+
+    let rttMs = 80, emaAlpha = 0.2; // RTTの指数移動平均
+    let lastSendAt = 0;
+    let encodeBusy = false; // ★追加：エンコード多重防止
+
+    async function startLive() {
+      try {
+        // 1) カメラ起動
+        liveStream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } }
+        });
+        liveCam.srcObject = liveStream;
+        await liveCam.play();
+
+        // 2) WebSocket 接続（ここが抜けていると何も始まりません）
+        const wsUrl = (location.origin.replace(/^http/, "ws")) + "/ws/segment";
+        ws = new WebSocket(wsUrl);
+        ws.binaryType = "arraybuffer";
+
+        // 3) ここから先はあなたのロジック（onopen / onmessage など）
+        ws.onopen = () => {
+          running = true;
+
+          const init = {
+            bg_correction: bgSwitch.checked,
+            draw_outline: outlineSwitch.checked,
+            max_width: parseInt(liveMaxWSel.value, 10)
+          };
+          ws.send(JSON.stringify(init));
+          liveInfo.textContent = "接続中…";
+
+          let targetFps = () => parseInt(liveFpsSel.value, 10) || 10;
+          let maxW = () => parseInt(liveMaxWSel.value, 10) || 512;
+
+          const ctx = liveCanvas.getContext("2d", { willReadFrequently: false });
+
+          const step = async (t) => {
+            if (!running || !ws || ws.readyState !== 1) return;
+
+            if (ws.bufferedAmount > 512 * 1024) {
+              requestAnimationFrame(step);
+              return;
+            }
+
+            const minInterval = 1000 / targetFps();
+            if (t - lastSendAt < minInterval) {
+              requestAnimationFrame(step);
+              return;
+            }
+            lastSendAt = t;
+
+            const W = liveCam.videoWidth, H = liveCam.videoHeight;
+            if (!W || !H) { requestAnimationFrame(step); return; }
+
+            const scale = Math.min(1, maxW() / W);
+            const w = Math.round(W * scale), h = Math.round(H * scale);
+            if (liveCanvas.width !== w) liveCanvas.width = w;
+            if (liveCanvas.height !== h) liveCanvas.height = h;
+            ctx.drawImage(liveCam, 0, 0, w, h);
+
+            if (encodeBusy) { requestAnimationFrame(step); return; }
+            encodeBusy = true;
+
+            try {
+              let bitmap;
+              try {
+                bitmap = await createImageBitmap(liveCanvas);
+              } catch (e) {
+                // Safari系フォールバック
+                liveCanvas.toBlob(async (blob) => {
+                  if (!blob) { encodeBusy = false; requestAnimationFrame(step); return; }
+                  try {
+                    const bmp = await createImageBitmap(blob);
+                    encWorker.postMessage({ type: "frame", bitmap: bmp, quality: 0.72 }, [bmp]);
+                  } catch {
+                    encodeBusy = false;
+                  }
+                }, "image/jpeg", 0.75);
+                requestAnimationFrame(step);
+                return;
+              }
+
+              const onWorkerMsg = (ev) => {
+                encWorker.removeEventListener("message", onWorkerMsg);
+                encodeBusy = false;
+                if (!running || !ws || ws.readyState !== 1) return;
+                if (!ev.data?.ok) { requestAnimationFrame(step); return; }
+                ws.send(ev.data.ab);
+              };
+              encWorker.addEventListener("message", onWorkerMsg);
+              encWorker.postMessage({ type: "frame", bitmap, quality: 0.72 }, [bitmap]);
+
+            } catch {
+              encodeBusy = false;
+            }
+
+            requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+
+          liveStart.disabled = true;
+          liveStop.disabled = false;
+        };
+
+        ws.onerror = (e) => {
+          console.error("WS error:", e);
+          liveInfo.textContent = "WSエラー（接続に失敗）";
+        };
+
+        ws.onclose = () => {
+          liveInfo.textContent = "WS切断。再度「ライブ開始」を押してください。";
+          if (ws) try { ws.close(); } catch {}
+          ws = null;
+          running = false; sending = false;
+          if (sendTimer) { clearTimeout(sendTimer); sendTimer = null; }
+
+          liveStart.disabled = false;
+          liveStop.disabled = true;
+        };
+
+        ws.onmessage = (e) => {
+          if (typeof e.data === "string") {
+            try {
+              const m = JSON.parse(e.data);
+              if (m.ok) liveInfo.textContent = `ライブ中 / RTT~${Math.round(rttMs)}ms`;
+            } catch {}
+            return;
+          }
+          const blob = new Blob([e.data], { type: "image/jpeg" });
+          const url = URL.createObjectURL(blob);
+          liveMask.onload = () => URL.revokeObjectURL(url);
+          liveMask.src = url;
+
+          const newRtt = performance.now() - lastSendAt;
+          rttMs = (1 - emaAlpha) * rttMs + emaAlpha * newRtt;
+
+          const buf = ws.bufferedAmount;
+          const curMaxW = parseInt(liveMaxWSel.value, 10);
+          const curFps = parseInt(liveFpsSel.value, 10);
+
+          if ((rttMs > 180 || buf > (1024 * 1024)) && (curMaxW > 384 || curFps > 10)) {
+            if (curMaxW > 384) liveMaxWSel.value = String(Math.max(384, curMaxW - 128));
+            else if (curFps > 8) liveFpsSel.value = String(Math.max(8, curFps - 2));
+            if (ws && ws.readyState === 1) {
+              ws.send(JSON.stringify({
+                bg_correction: bgSwitch.checked,
+                draw_outline: outlineSwitch.checked,
+                max_width: parseInt(liveMaxWSel.value, 10)
+              }));
+            }
+          } else if (rttMs < 100 && buf < (256 * 1024)) {
+            if (curMaxW < 720) liveMaxWSel.value = String(Math.min(720, curMaxW + 128));
+            else if (curFps < 15) liveFpsSel.value = String(Math.min(15, curFps + 2));
+            if (ws && ws.readyState === 1) {
+              ws.send(JSON.stringify({
+                bg_correction: bgSwitch.checked,
+                draw_outline: outlineSwitch.checked,
+                max_width: parseInt(liveMaxWSel.value, 10)
+              }));
+            }
+          }
+        };
+
+      } catch (e) {
+        console.error(e);
+        liveInfo.textContent = "ライブ開始に失敗。カメラ権限/HTTPS/ブラウザ対応を確認してください。";
+        stopLive();
+      }
+    }
+
+
+    function stopLive() {
+      frameGen++;
+      running = false;
+      if (sendTimer) { clearTimeout(sendTimer); sendTimer = null; }
+      try { if (ws) ws.close(); } catch {}
+      ws = null; sending = false;
+
+      if (liveStream) {
+        liveStream.getTracks().forEach(t => t.stop());
+        liveStream = null;
+      }
+      liveCam.pause();
+      liveCam.srcObject = null;
+
+      liveStart.disabled = false;
+      liveStop.disabled = true;
+    }
+
+    // UIイベント
+    liveStart.addEventListener("click", startLive);
+    liveStop.addEventListener("click", stopLive);
+
+    [bgSwitch, outlineSwitch, liveMaxWSel].forEach(ctrl => {
+      ctrl.addEventListener("change", () => {
+        if (ws && ws.readyState === 1) {
+          ws.send(JSON.stringify({
+            bg_correction: bgSwitch.checked,
+            draw_outline: outlineSwitch.checked,
+            max_width: parseInt(liveMaxWSel.value, 10)
+          }));
+        }
+      });
+    });
+    document.getElementById("live-tab").addEventListener("hide.bs.tab", () => {
+      if (liveStop && !liveStop.disabled) stopLive();
+    });
+    document.getElementById("cam-tab").addEventListener("hide.bs.tab", () => {
+      if (startBtn.disabled) {
+        stopCamera();
+      }
+    });
+    document.getElementById("video-tab").addEventListener("hide.bs.tab", () => {
+      try {
+        if (mediaRecorder && mediaRecorder.state !== "inactive") mediaRecorder.stop();
+        if (recStream) recStream.getTracks().forEach(t => t.stop());
+        recPreview.pause(); recPreview.srcObject = null;
+      } catch {}
+    });
+
+  </script>
+</body>
+</html>

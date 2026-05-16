@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <title>診断履歴</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <style>
+    .card-thumb {
+      border-radius: 8px;
+      width: 100%;
+      max-height: 220px;
+      object-fit: cover;
+      background: #f2f2f2;
+    }
+    .filter-btns .btn { min-width: 96px; }
+    .badge-pill { border-radius: 50rem; padding: .35rem .6rem; }
+    .meta-line { font-size: .875rem; }
+  </style>
+</head>
+<body class="bg-light">
+  <div class="container py-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3">
+      <h3 class="mb-2">診断履歴</h3>
+      <div class="filter-btns btn-group mb-2" role="group" aria-label="filters">
+        <button class="btn btn-outline-primary active" data-kind="all">すべて</button>
+        <button class="btn btn-outline-primary" data-kind="image">静止画</button>
+        <button class="btn btn-outline-primary" data-kind="video">動画</button>
+      </div>
+    </div>
+
+    {% if items and items|length > 0 %}
+      <div class="row g-3" id="grid">
+        {% for it in items %}
+        <div class="col-12 col-md-6 col-lg-4 item" data-kind="{{ it.kind }}">
+          <div class="card shadow-sm h-100">
+            <div class="ratio ratio-16x9">
+              {% if it.kind == 'image' %}
+                <img src="{{ it.overlay_url }}" alt="overlay" class="card-thumb">
+              {% else %}
+                <video src="{{ it.overlay_url }}" class="card-thumb" preload="metadata" muted playsinline></video>
+              {% endif %}
+            </div>
+
+            <div class="card-body">
+              <div class="d-flex flex-wrap gap-2 mb-2">
+                <span class="badge {{ 'bg-info' if it.bg_correction else 'bg-secondary' }}">
+                  背景補正: {{ 'ON' if it.bg_correction else 'OFF' }}
+                </span>
+
+                {% if it.kind == 'image' %}
+                  {% if it.wds is not none %}
+                    <span class="badge bg-dark">WDS: {{ '%.3f'|format(it.wds) }}</span>
+                  {% endif %}
+                {% else %}
+                  {% if it.wds_avg is not none %}
+                    <span class="badge bg-dark">平均WDS: {{ '%.3f'|format(it.wds_avg) }}</span>
+                  {% endif %}
+                {% endif %}
+
+                {% if it.level %}
+                  <span class="badge bg-success">レベル: {{ it.level }}</span>
+                {% endif %}
+
+                {% if it.feedback_avg %}
+                  <span class="badge bg-light text-dark badge-pill">
+                    ★ {{ '%.2f'|format(it.feedback_avg) }} / 5
+                  </span>
+                  <span class="badge bg-light text-muted badge-pill">({{ it.feedback_count }}件)</span>
+                {% endif %}
+              </div>
+
+              <h6 class="card-title mb-1">{{ it.filename or it.name }}</h6>
+
+              {% if it.kind == 'video' %}
+                <div class="small text-muted meta-line">
+                  フレーム: {{ it.frames_processed or '?' }} / {{ it.frames_total or '?' }}　
+                  FPS: {{ it.fps_out or '?' }}　
+                  解像度: {{ it.width or '?' }}×{{ it.height or '?' }}
+                </div>
+              {% endif %}
+            </div>
+
+            <div class="card-footer bg-white border-top-0 pb-3">
+              <a href="{{ it.detail_url }}" class="btn btn-sm btn-primary">詳細を見る</a>
+              {% if it.kind == 'image' %}
+                <a href="{{ it.overlay_url }}" class="btn btn-sm btn-outline-secondary ms-2" download>画像を保存</a>
+              {% else %}
+                <a href="{{ it.overlay_url }}" class="btn btn-sm btn-outline-secondary ms-2" download>動画を保存</a>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="alert alert-light border">
+        まだ履歴がありません。トップページから画像や動画を診断してください。
+      </div>
+    {% endif %}
+
+    <div class="text-center mt-4">
+      <a href="/" class="btn btn-outline-secondary">トップへ戻る</a>
+    </div>
+  </div>
+
+  <script>
+    // かんたんフィルタ
+    const buttons = document.querySelectorAll('.filter-btns .btn');
+    const items = document.querySelectorAll('#grid .item');
+    buttons.forEach(btn => {
+      btn.addEventListener('click', () => {
+        buttons.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const kind = btn.getAttribute('data-kind');
+        items.forEach(el => {
+          const k = el.getAttribute('data-kind');
+          el.style.display = (kind === 'all' || kind === k) ? '' : 'none';
+        });
+      });
+    });
+  </script>
+</body>
+</html>
